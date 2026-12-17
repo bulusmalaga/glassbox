@@ -352,6 +352,65 @@ Replays a previously saved snapshot registry without any network connectivity. S
 | `--plan` | `false` | Print the execution plan (network requests, files, signing, outputs) and exit without running. Unlike `--dry-run`, `--plan` can be combined with local input modes and does not require a hash. |
 | `--verbose`, `-v` | `false` | Enable verbose logging (equivalent to `--log-level=debug`). |
 
+### Output volume by `--trace-verbosity` mode
+
+The three `--trace-verbosity` values control what fields are present in every
+trace step and in diagnostic events. The table below shows what each mode
+keeps, based on `internal/trace/verbosity.go`.
+
+| Field / section | `summary` | `normal` (default) | `verbose` |
+|---|:---:|:---:|:---:|
+| Step number, operation, contract ID, function name | ✓ | ✓ | ✓ |
+| Return value | — | ✓ | ✓ |
+| Arguments (decoded) | — | ✓ | ✓ |
+| Source file and line (`source_file`, `source_line`) | — | ✓ | ✓ |
+| GitHub source link | — | ✓ | ✓ |
+| Diagnostic event topics and data | — | ✓ | ✓ |
+| Raw arguments / raw return value | — | — | ✓ |
+| WASM instruction string | — | — | ✓ |
+| Host state and memory snapshots | — | — | ✓ |
+| `DiagnosticEvents` array in the trace | — | ✓ | ✓ |
+
+**`summary`** — smallest output. Diagnostic events are dropped from the trace
+entirely. Source locations are stripped, so reviewer comments anchored to a
+source file or line will not resolve. Use this mode for quick pipeline checks or
+when output size matters.
+
+**`normal`** (default) — source locations, decoded arguments, return values, and
+diagnostic event topics/data are all present. Raw byte-level fields
+(`RawArguments`, `RawReturnValue`, `WasmInstruction`) are omitted to keep
+output readable.
+
+**`verbose`** — no filtering; every field is passed through, including WASM
+instruction strings, raw arguments, and host-state snapshots. Use this when
+diagnosing a subtle execution issue or comparing raw bytecode behavior.
+
+> **Note:** `--trace-verbosity` applies to the execution trace, not to log
+> output. Use `--verbose` / `-v` (or `--log-level=debug`) to increase
+> diagnostic log volume independently.
+
+**Examples:**
+
+```sh
+# Minimal output — suitable for CI pass/fail checks
+glassbox debug --trace-verbosity summary --network testnet abc123...def789
+
+# Default — source locations and decoded arguments included
+glassbox debug --network testnet abc123...def789
+
+# Full detail — WASM instructions, raw arguments, host state
+glassbox debug --trace-verbosity verbose --network testnet abc123...def789
+
+# Verbose trace as machine-readable JSON
+glassbox debug --trace-verbosity verbose --format json abc123...def789
+```
+
+> **Large traces:** When a trace exceeds export size thresholds (HTML > 10 000
+> steps, plain text > 5 000 steps), the exporter suggests dropping to
+> `--trace-verbosity summary` or switching to `--format json` to stay within
+> limits. See [trace-export-validation.md](./trace-export-validation.md) for
+> the full export size policy.
+
 ---
 
 ## Performance Metrics (`--show-metrics`)
