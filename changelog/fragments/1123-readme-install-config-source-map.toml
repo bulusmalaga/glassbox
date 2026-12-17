@@ -1,0 +1,37 @@
+# 1123: README — installation, configuration, and source-map coverage
+
+category = "cli"
+pr = 1123
+summary = "Add Installation, Configuration, and Source Mapping sections to README.md"
+details = """
+README.md lacked a discoverable entry point for first-time users who need to
+install the CLI, generate a project config, and understand how WASM→source
+mapping works before running their first debug session.
+
+Three focused additions:
+
+- **Installation and Configuration** section covers pre-built binary installation,
+  source-build steps (Go CLI + Rust simulator), `glassbox version` / `glassbox doctor`
+  verification, `glassbox init` project scaffolding, the directory layout it creates
+  (`Glassbox.toml`, `.glassbox/cache/`, `.glassbox/snapshots/`, `overrides/`, `wasm/`),
+  and a global-flags reference table covering `--log-level`, `--verbose`, `--no-color`,
+  `--non-interactive`, `--rpc-url`, `--rpc-token`, `--profile`, and `--json`.
+
+- **Source Mapping** section explains automatic activation during `glassbox debug`,
+  the four controlling flags (`--contract-source`, `--build-manifest`,
+  `--source-alias`, `--skip-source-mapping`), and the `GLASSBOX_BUILD_MANIFEST`
+  environment variable. It adds a `sourcemap explain` walkthrough (WASM address mode,
+  JSON output, contract-ID mode, `--project-root` override) with the output field
+  glossary (`stage`, `accepted`, `reason`, `location`, `quality`, `confidence`), plus
+  a Cargo invocation for preserving DWARF sections in a release build.
+
+- Three new Documentation index entries link to
+  `docs/source-mapping-troubleshooting.md`, `docs/source-origin-classification.md`,
+  `docs/environment-variables.md`, and `docs/exit-codes.md`.
+
+No CLI flags, Go APIs, or schemas are changed.
+"""
+breaking = false
+migration_note = ""
+affects = ["cli-flags"]
+compatibility = "stable"

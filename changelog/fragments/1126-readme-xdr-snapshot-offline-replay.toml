@@ -1,0 +1,40 @@
+# 1126: README — XDR and snapshot offline replay without RPC coverage
+
+category = "cli"
+pr = 1126
+summary = "Add Replaying XDR and Snapshot Inputs Without RPC section to README.md"
+details = """
+README.md mentioned `--xdr-file` and `--json-file` in a single sentence each
+and covered `--load-snapshots` only in the context of saving snapshots first.
+There was no consolidated reference showing how to replay any of these three
+offline input modes, decode a raw XDR value, or generate benchmark snapshots
+without touching the network.
+
+A new **Replaying XDR and Snapshot Inputs Without RPC** section is added after
+the existing Snapshot-Based Offline Replay section. It covers:
+
+- **`--xdr-file`**: replays a base64 `TransactionEnvelope` from disk with no
+  network or credentials required.
+- **`--json-file`**: replays from a JSON-serialised transaction envelope.
+- **`--load-snapshots`**: replays from a snapshot registry file produced by a
+  previous `--save-snapshots` run.
+- **`glassbox xdr --data --format json --type ledger-entry`**: decodes a raw
+  base64 XDR value to JSON for inspection before replaying.
+- **`generate-xdr-snapshot` utility binary**: building it from source, the
+  default 1 000 000-entry run, `--seed` for reproducibility, and `--diff` /
+  `--diff-target` diff mode. Includes the soroban-cli-compatible output format
+  (`{"ledgerEntries": [["KEY", "VALUE"], ...]}`).
+
+Each example states its file assumption explicitly. The section also notes that
+the only local prerequisite is a built `glassbox-sim` binary and links to
+`docs/snapshot-deduplication.md` and `docs/sandboxed-replay.md`.
+
+Two new Documentation index entries added:
+  `docs/snapshot-integrity.md`, `docs/deterministic-replay.md`.
+
+No CLI flags, Go APIs, or schemas are changed.
+"""
+breaking = false
+migration_note = ""
+affects = ["cli-flags"]
+compatibility = "stable"

@@ -10,7 +10,7 @@
 
 The primary goal of `Glassbox` is to eliminate the opaque "black box" experience of failed Stellar smart contract transactions. By providing local-first, high-fidelity replay and tracing, `Glassbox` maps generic network errors back to human-readable diagnostic events and source code.
 
-**Core Features (Planned):**
+**Core Features:**
 
 1.  **Transaction Replay**: Fetch a failed transaction's envelope and ledger state from an RPC provider.
 2.  **Local Simulation**: Re-execute the transaction logically in a local environment.
@@ -26,15 +26,24 @@ The primary goal of `Glassbox` is to eliminate the opaque "black box" experience
 Fetches a transaction envelope from the Stellar network and simulates it locally.
 
 ```bash
-# Debug on mainnet (network is auto-detected when the flag is omitted)
-glassbox debug <transaction-hash>
-
-# Debug explicitly on testnet
+# Debug on testnet (Stellar public testnet RPC endpoint)
+# Assumes: GLASSBOX_NETWORK or --network not set defaults to testnet per glassbox.example.toml
 glassbox debug --network testnet <transaction-hash>
 
-# Debug with a custom RPC endpoint
-glassbox debug --network testnet --rpc-url https://soroban-testnet.stellar.org <transaction-hash>
+# Debug with the explicit public testnet RPC URL
+glassbox debug --network testnet \
+  --rpc-url https://soroban-testnet.stellar.org \
+  <transaction-hash>
+
+# Debug on mainnet (Stellar public network)
+# Assumes: a mainnet RPC URL is configured via GLASSBOX_RPC_URL or rpc_url in Glassbox.toml
+glassbox debug --network mainnet <transaction-hash>
 ```
+
+> **Configuration precedence:** CLI flags win over environment variables, which win over the
+> config file (`Glassbox.toml`), which win over built-in defaults. See
+> [docs/environment-variables.md](docs/environment-variables.md#configuration-precedence)
+> for the full order.
 
 Debug an offline envelope from a local XDR file (no RPC required):
 
@@ -48,7 +57,7 @@ Or from a JSON envelope file:
 glassbox debug --json-file tx.json
 ```
 
-Expected output:
+Expected output (testnet success):
 
 ```
 Debugging transaction: 5c0a...
@@ -68,6 +77,23 @@ Transaction fetched successfully. Envelope size: 312 bytes
 Session created: sess_abc123
 Run 'glassbox session save' to persist this session.
 ```
+
+After debugging, clean up cached RPC entries to reclaim disk space:
+
+```bash
+# Remove all cached testnet RPC entries
+glassbox cache rpc --network testnet
+
+# Or clear the full cache (all networks)
+glassbox cache clear --force
+```
+
+> **Sensitive data notice:** Traces and sessions record transaction envelopes, ledger
+> state snapshots, and execution events. This data may include contract inputs, storage
+> values, and account identifiers from the replayed transaction. Do not share raw trace
+> files or session exports with untrusted parties without reviewing their contents first.
+> Use `glassbox session share --redact strict` to strip identifying fields before export.
+> Audit bundles carry the same caution — see [Audit Bundle: Pack and Verify](#audit-bundle-pack-and-verify).
 
 ### Local WASM Replay
 
@@ -128,8 +154,34 @@ Validate all inputs and check the environment without running a simulation:
 glassbox debug --dry-run --network testnet <transaction-hash>
 ```
 
-This checks the transaction hash format, network validity, RPC reachability, simulator
-binary presence, and protocol version — no simulation is executed.
+This checks the transaction hash format, network validity, RPC reachability, and simulator
+binary presence — no simulation is executed.
+
+### Advanced Debug Options
+
+Select a specific operation:
+
+```bash
+glassbox debug --op 0 <transaction-hash>
+```
+
+Replay against the current validated ledger state:
+
+```bash
+glassbox debug --live <transaction-hash>
+```
+
+Override the Soroban protocol version:
+
+```bash
+glassbox debug --protocol-version 20 <transaction-hash>
+```
+
+Control trace detail level:
+
+```bash
+glassbox debug --trace-verbosity verbose <transaction-hash>
+```
 
 ### Comparing Networks
 
@@ -158,6 +210,70 @@ glassbox debug --save-snapshots ./snapshots/my-tx.json --network testnet <transa
 # Replay later without any network connection
 glassbox debug --load-snapshots ./snapshots/my-tx.json
 ```
+
+Load pre-captured ledger state from a JSON snapshot during debugging:
+
+```bash
+glassbox debug --snapshot ./state.json --network testnet <transaction-hash>
+```
+
+### Replaying XDR and Snapshot Inputs Without RPC
+
+All three input modes below work fully offline — no Stellar RPC endpoint, credentials, or
+network passphrase are required. The only prerequisite is a built `glassbox-sim` binary
+(see [Getting Started](#getting-started)).
+
+**From a raw base64 XDR envelope file** (`TransactionEnvelope`):
+
+```bash
+# Assumes: local file tx.xdr contains a base64-encoded TransactionEnvelope
+glassbox debug --xdr-file tx.xdr
+```
+
+**From a structured JSON envelope file**:
+
+```bash
+# Assumes: local file tx.json contains a JSON-serialized transaction envelope
+glassbox debug --json-file tx.json
+```
+
+**From a snapshot registry** (ledger entries saved by a previous `--save-snapshots` run):
+
+```bash
+# Assumes: snapshots/my-tx.json exists and was produced by --save-snapshots
+glassbox debug --load-snapshots ./snapshots/my-tx.json
+```
+
+Optionally decode a raw XDR value to JSON before replaying it:
+
+```bash
+# Decode a base64 ledger entry to inspect its content
+glassbox xdr --data <base64-xdr> --format json --type ledger-entry
+```
+
+To generate a large benchmark snapshot file offline (for regression or performance
+testing), use the `generate-xdr-snapshot` utility binary:
+
+```bash
+# Assumes: Go toolchain available; builds to ./bin/generate-xdr-snapshot
+go build -o ./bin/generate-xdr-snapshot ./cmd/generate-xdr-snapshot
+
+# Generate 1 000 000 XDR entries (default) to snapshot_1m.json
+./bin/generate-xdr-snapshot -output snapshot_1m.json
+
+# Reproducible run with an explicit random seed
+./bin/generate-xdr-snapshot -output snapshot_1m.json -seed 42
+
+# Diff two snapshots to identify changes
+./bin/generate-xdr-snapshot -diff base.json -diff-target target.json
+```
+
+The snapshot format is soroban-cli compatible:
+`{"ledgerEntries": [["<BASE64_KEY>", "<BASE64_VALUE>"], ...]}`
+
+See [docs/snapshot-deduplication.md](docs/snapshot-deduplication.md) for how duplicate
+ledger entries are handled during replay, and [docs/sandboxed-replay.md](docs/sandboxed-replay.md)
+for isolating replay in a sandbox environment.
 
 ### Audit Log Signing (software / HSM)
 
@@ -234,6 +350,141 @@ The command prints the signed audit log JSON to stdout so it can be redirected t
 
 For platform-specific module paths, YubiKey setup, and troubleshooting, see [docs/audit-signing.md](docs/audit-signing.md).
 
+### Installation and Configuration
+
+#### Installing Glassbox
+
+Download a pre-built release binary for your platform from the
+[Releases](https://github.com/dotandev/glassbox/releases) page and place it on your
+`PATH`, **or** build from source (requires Go 1.26+ and Rust 1.86.0+):
+
+```bash
+# Build the Go CLI
+go build -o glassbox ./cmd/glassbox
+
+# Build the Rust simulator (required for local simulation)
+cd simulator && cargo build --release && cd ..
+```
+
+Verify the installation and confirm both components are present:
+
+```bash
+glassbox version
+glassbox doctor
+```
+
+`glassbox doctor --fix` builds and installs the simulator binary automatically if it is
+missing.
+
+#### Initializing a project
+
+Run the setup wizard in a contract directory to generate a `Glassbox.toml` config file,
+`.glassbox/` cache layout, and an `overrides/` directory:
+
+```bash
+# Interactive setup (default)
+glassbox init
+
+# Non-interactive: testnet, pre-filled RPC URL
+glassbox init --network testnet --rpc-url https://soroban-testnet.stellar.org
+```
+
+`glassbox init` creates these paths (all relative to the project root):
+
+| Path | Purpose |
+|------|---------|
+| `Glassbox.toml` | Project config: network, RPC URL, network passphrase |
+| `.glassbox/cache/` | Transaction and ledger cache |
+| `.glassbox/snapshots/` | Saved ledger state snapshots |
+| `.glassbox/traces/` | Exported trace files |
+| `overrides/` | Mock ledger entry overrides |
+| `wasm/` | Local WASM contract binaries |
+
+Pass `--force` to overwrite an existing `Glassbox.toml` without prompting.
+
+#### Global flags
+
+These flags are accepted by every subcommand:
+
+| Flag | Env variable | Description |
+|------|-------------|-------------|
+| `--log-level` | — | `trace`, `debug`, `info`, `warn`, `error` |
+| `--verbose` | — | Equivalent to `--log-level=debug` |
+| `--no-color` | `NO_COLOR` / `GLASSBOX_NO_COLOR` | Disable ANSI color output |
+| `--non-interactive` | — | Disable prompts and spinners (auto-detected in CI) |
+| `--rpc-url` | — | Custom RPC endpoint URL |
+| `--rpc-token` | `GLASSBOX_RPC_TOKEN` | RPC authentication token |
+| `--profile` | — | Enable CPU/memory profiling and write a flamegraph |
+| `--json` / `--format json` | — | Machine-readable JSON output for automation |
+
+**When the same setting appears in more than one place, the first non-empty source wins:**
+CLI flag → environment variable → config file (`Glassbox.toml`) → built-in default.
+See [docs/environment-variables.md](docs/environment-variables.md#configuration-precedence)
+for the full reference and [docs/config-show.md](docs/config-show.md) for `glassbox config show`
+which reports the active value and its source for every setting.
+
+See also [docs/environment-variables.md](docs/environment-variables.md) for the full list of
+environment variables and [docs/exit-codes.md](docs/exit-codes.md) for all exit codes.
+
+### Source Mapping
+
+Source mapping resolves a WASM instruction address to the Rust source file and line
+number that produced it, using DWARF debug information embedded in the WASM binary.
+It activates automatically during `glassbox debug` when the binary contains debug
+sections.
+
+#### Controlling source mapping in `glassbox debug`
+
+| Flag | Description |
+|------|-------------|
+| `--contract-source <dir>` | Path to the Rust source directory for path resolution |
+| `--build-manifest <path>` | Path to `glassbox-build-manifest.json` for reproducible mapping |
+| `--source-alias <json-file>` | JSON file mapping embedded source paths to local filesystem paths |
+| `--skip-source-mapping` | Disable source mapping entirely for this run |
+
+The build manifest path can also be set via `GLASSBOX_BUILD_MANIFEST` or the
+`build_manifest_path` key in `Glassbox.toml`.
+
+#### Auditing a single address with `sourcemap explain`
+
+`sourcemap explain` traces every resolution stage so you can see exactly why an address
+resolved (or failed to resolve):
+
+```bash
+# Assumes: contract.wasm is a debug build containing DWARF sections
+glassbox sourcemap explain --wasm ./contract.wasm --addr 0x1234
+
+# JSON output for tooling
+glassbox sourcemap explain --wasm ./contract.wasm --addr 0x1234 --format json
+
+# Resolve via contract ID (source-discovery mode; requires network)
+glassbox sourcemap explain --contract-id CABC...XYZ --addr 0x1234
+
+# Override the project root used for relative path resolution
+glassbox sourcemap explain --wasm ./contract.wasm --addr 0x1234 \
+  --project-root /home/user/my-contract
+```
+
+Output fields: `stage`, `accepted`, `reason`, `location`, `quality`
+(`full | partial | heuristic | unknown`), and `confidence` (0–100).
+
+#### Building a WASM binary with debug symbols
+
+```bash
+# Cargo: preserve DWARF sections in the release WASM
+cargo build --target wasm32-unknown-unknown --release \
+  -- -C debuginfo=2
+
+# Or set in Cargo.toml:
+# [profile.release]
+# debug = true
+```
+
+For troubleshooting missing source links, stripped binaries, and path alias
+configuration see [docs/source-mapping-troubleshooting.md](docs/source-mapping-troubleshooting.md).
+For the classification of resolved source origins see
+[docs/source-origin-classification.md](docs/source-origin-classification.md).
+
 ### Protocol Handler
 
 Glassbox registers a custom `glassbox://` URI scheme, allowing external tools (browsers,
@@ -293,31 +544,196 @@ Unregister the handler when no longer needed:
 glassbox protocol:unregister
 ```
 
-### Session Management
+### Audit Bundle: Pack and Verify
+
+An audit bundle is a `.auditbundle` ZIP archive that groups one or more signed audit log
+files with a public key catalog and a SHA-256 integrity manifest. It is the portable
+artifact for sharing, archiving, or reviewing a set of signed simulation records.
+
+> **Sensitive data notice:** Audit bundles contain signed simulation payloads. Those
+> payloads may include transaction data, contract state, and execution events captured
+> during a debug session. Treat `.auditbundle` files as confidential and restrict
+> access to them accordingly. The signing key (private PEM or HSM key object) must be
+> kept outside version control at all times.
+
+#### Generating a signing key pair
 
 ```bash
-# Debug a transaction and save the session
+# Writes audit-signing-key.private.pem and audit-signing-key.public.pem to ./keys/
+glassbox audit:keygen --output-dir ./keys
+
+# Custom base filename
+glassbox audit:keygen --output-dir ./keys --key-name project-audit-key
+```
+
+Keep the private key outside version control. The public key is embedded in every bundle
+and is the only artifact needed to verify signatures.
+
+#### Signing a payload (producing a signed audit log)
+
+```bash
+# Sign from an inline JSON payload
+glassbox audit:sign \
+  --payload '{"input":{},"state":{},"events":[],"timestamp":"2026-01-01T00:00:00.000Z"}' \
+  --software-private-key ./keys/audit-signing-key.private.pem \
+  > signed-run-1.json
+
+# Sign from a file; wrap output in a schema-versioned envelope
+glassbox audit:sign \
+  --payload-file payload.json \
+  --software-private-key ./keys/audit-signing-key.private.pem \
+  --json \
+  > signed-run-2.json
+```
+
+#### Packing a bundle
+
+```bash
+# Pack two signed logs into a bundle
+# Assumes: signed-run-1.json and signed-run-2.json exist
+glassbox bundle:pack signed-run-1.json signed-run-2.json \
+  --output ./bundles/sprint-42 \
+  --desc "Sprint 42 audit bundle"
+# Writes ./bundles/sprint-42.auditbundle
+```
+
+#### Verifying a bundle
+
+```bash
+# Full three-phase verification: bundle integrity → signature validity → trust policy
+glassbox bundle:verify ./bundles/sprint-42.auditbundle
+
+# Machine-readable output for CI
+glassbox bundle:verify ./bundles/sprint-42.auditbundle --json
+
+# Restrict which key IDs are trusted
+glassbox bundle:verify ./bundles/sprint-42.auditbundle \
+  --allowed-keys project-audit-key
+
+# Fail if any log entry is unsigned
+glassbox bundle:verify ./bundles/sprint-42.auditbundle --require-all-signed
+
+# Strict mode: fail if any ZIP member is absent from the bundle manifest
+glassbox bundle:verify ./bundles/sprint-42.auditbundle --strict
+```
+
+#### Verifying a single signed log
+
+```bash
+# Verify a standalone signed audit log
+# Assumes: audit-signing-key.public.pem exists and matches the key used to sign
+glassbox audit:verify \
+  --audit-log signed-run-1.json \
+  --public-key "$(cat ./keys/audit-signing-key.public.pem)"
+
+# Chain verification: confirm this log follows a known previous log
+glassbox audit:verify \
+  --audit-log signed-run-2.json \
+  --previous-signature-hash <hex-sha256-of-signed-run-1>
+
+# Apply a trust policy from a JSON config
+glassbox audit:verify \
+  --audit-log signed-run-1.json \
+  --policy-config ./trust-policy.json
+```
+
+For the full flag reference, chain-linking protocol, and trust policy schema see
+[docs/audit-verify-command.md](docs/audit-verify-command.md),
+[docs/audit-bundle-contents.md](docs/audit-bundle-contents.md), and
+[docs/audit-verify-policy.md](docs/audit-verify-policy.md).
+
+### Session Management
+
+A session is a persisted debug context stored in `~/.Glassbox/sessions.db`. It records
+the transaction hash or input envelope, simulation results, network, and any named
+bookmark so you can pause work and pick it back up later.
+
+#### Saving a session
+
+```bash
+# Debug a transaction, then save the session that was created
 glassbox debug --network testnet <transaction-hash>
 glassbox session save
 
-# Save with a name for easy reference
+# Save with a human-readable bookmark name (max 128 characters)
 glassbox session save --name payroll-bug
 
-# List all saved sessions
+# Assign a custom session ID and pin an RPC endpoint to this session
+glassbox session save --id my-session-001 --pin-endpoint https://soroban-testnet.stellar.org
+
+# Preview what would be saved (DB path, session ID) without writing anything
+glassbox session save --plan
+```
+
+#### Listing and inspecting sessions
+
+```bash
+# List all saved sessions (shows ID, name, network, last accessed, tx hash)
 glassbox session list
 
-# Resume a session
-glassbox session resume <session-id>
-
-# Delete a session
-glassbox session delete <session-id>
-
-# Recover a session left by a crashed process
-glassbox session recover
-
-# Check sessions for schema and integrity problems
-glassbox session doctor
+# Check the advisory lock state for a specific session
+glassbox session lock:status <session-id>
 ```
+
+#### Resuming a session
+
+```bash
+# Resume by session ID or bookmark name
+glassbox session resume <session-id-or-name>
+
+# Open read-only: skip schema migrations, warn if schema is stale
+glassbox session resume <session-id-or-name> --read-only
+```
+
+#### Recovering an interrupted session
+
+If the process was killed or crashed mid-run, an orphaned checkpoint may remain at
+`~/.Glassbox/active_session.json`:
+
+```bash
+# Detect the orphaned checkpoint, validate it, remove stale advisory locks,
+# and restore the session — no flags required
+glassbox session recover
+```
+
+`session recover` checks for a live process holding the lock before removing it. If
+another Glassbox process is actively running, recovery is refused.
+
+#### Maintenance
+
+```bash
+# Run diagnostics on all sessions; remove stale temp and lock files
+glassbox session doctor
+
+# Preview pending schema migration steps without touching the database
+glassbox session migrate --dry-run
+
+# Limit the dry-run to a single session
+glassbox session migrate --dry-run --id <session-id>
+
+# Delete a session permanently
+glassbox session delete <session-id>
+```
+
+#### Session encryption
+
+Sensitive session fields can be encrypted at rest:
+
+```bash
+# Encrypt with a passphrase (prompted interactively)
+export GLASSBOX_SESSION_ENCRYPTION=true
+export GLASSBOX_SESSION_KEY_PASSPHRASE=my-passphrase
+glassbox session save --name encrypted-session
+
+# Use the env key provider (reads passphrase from GLASSBOX_SESSION_KEY_PASSPHRASE)
+export GLASSBOX_SESSION_KEY_PROVIDER=env
+```
+
+Sessions are stored in `~/.Glassbox/sessions.db`. Advisory lock files live in
+`~/.Glassbox/locks/`. See [docs/session-reference.md](docs/session-reference.md) for the
+complete flag reference, [docs/session-recovery-decision.md](docs/session-recovery-decision.md)
+for the recovery decision flowchart, and [docs/session-locking.md](docs/session-locking.md)
+for concurrent-write conflict behaviour.
 
 ### Cache Management
 
@@ -373,20 +789,34 @@ glassbox version --json
 
 ## Documentation
 
+- **[Navigation Map](docs/navigation-map.md)**: Goal-oriented journey index — find the right document for debugging, session management, signing, automation, observability, and security review without searching every guide.
+- **[Session Subcommand Reference](docs/session-reference.md)**: Single-page reference for every `glassbox session` subcommand: flags, examples, exit codes, and conflict policies.
+- **[Session Recovery Decision](docs/session-recovery-decision.md)**: Decision flowchart for `session recover`: when recovery proceeds, when it refuses, and what to do when both paths fail.
+- **[Session Locking](docs/session-locking.md)**: Advisory lock protocol, concurrent-write conflict behaviour, and `SESSION_WRITE_CONFLICT` resolution.
+- **[Session Doctor Examples](docs/session-doctor-examples.md)**: Annotated examples of `session doctor` output with remediation steps.
 - **[Troubleshooting Index](docs/troubleshooting-index.md)**: Symptom-oriented index that routes common setup, RPC, source-map, session, and signing symptoms to the right existing troubleshooting page without duplicating procedures.
 - **[Observability Troubleshooting](docs/observability-troubleshooting.md)**: Practical guide to logs, Prometheus metrics, OpenTelemetry traces, telemetry events, correlation IDs, and collection failure diagnosis.
 - **[Source Mapping](docs/source-mapping.md)**: Implementation details for mapping WASM failures to Rust source code.
+- **[Source Mapping Troubleshooting](docs/source-mapping-troubleshooting.md)**: Diagnosing missing source links, stripped binaries, and path alias mismatches.
+- **[Source Origin Classification](docs/source-origin-classification.md)**: How resolved source origins are classified (`full`, `partial`, `heuristic`, `unknown`) and what each quality level means.
 - **[JSON CLI Output](docs/json-output.md)**: Machine-readable `--json` / `--format json` options for automation.
 - **[Audit Log Signing](docs/audit-signing.md)**: Software and HSM signing for audit logs.
 - **[Audit KMS Signing](docs/audit-kms-signing.md)**: AWS KMS signing integration.
+- **[Audit Verify Command](docs/audit-verify-command.md)**: Flag reference, verification steps, and expected output for `audit:verify`.
+- **[Audit Bundle Contents](docs/audit-bundle-contents.md)**: `.auditbundle` ZIP format, manifest schema, and public key catalog.
+- **[Audit Verify Policy](docs/audit-verify-policy.md)**: Trust policy configuration for `audit:verify` and `bundle:verify`.
 - **[Canonicalization](docs/audit-canonicalization.md)**: Deterministic JSON serialization for audit log hashing.
 - **[Trace Profiling](docs/trace-profiling.md)**: CPU/memory flamegraph generation from contract traces.
 - **[Trace Export Validation](docs/trace-export-validation.md)**: Validated `--trace-output` and format options.
 - **[Incremental Trace Refresh](docs/incremental-trace-refresh.md)**: Incremental trace viewer state persistence.
 - **[Snapshot Deduplication](docs/snapshot-deduplication.md)**: How ledger snapshots are deduplicated.
+- **[Snapshot Integrity](docs/snapshot-integrity.md)**: Integrity checks run on snapshot files at load time.
+- **[Sandboxed Replay](docs/sandboxed-replay.md)**: Isolated WASM replay in a sandboxed environment.
+- **[Deterministic Replay](docs/deterministic-replay.md)**: Using `--deterministic` and `--deterministic-seed` for reproducible results.
+- **[Environment Variables](docs/environment-variables.md)**: Full reference for every `GLASSBOX_*` environment variable.
+- **[Exit Codes](docs/exit-codes.md)**: Stable exit code reference for scripting and CI.
 - **[Binding Validation](docs/binding-validation.md)**: ABI binding generation and validation.
 - **[Runtime Binding Validation](docs/runtime-binding-validation.md)**: Runtime validators for command inputs, trace payloads, audit records, and session envelopes.
-- **[Sandboxed Replay](docs/sandboxed-replay.md)**: Isolated WASM replay in a sandboxed environment.
 - **[Session Bookmarking](docs/session-bookmarking.md)**: Persistent session management and bookmarks.
 - **[Security Warnings](docs/security-warnings.md)**: Deprecated host functions and security findings.
 - **[Telemetry Metadata](docs/telemetry-metadata.md)**: What telemetry data is collected and how.
@@ -415,10 +845,47 @@ We are building this open-source to help the entire Stellar community. All contr
 
 ### Prerequisites
 
-- Go 1.24.0+
-- Rust 1.70+ (for building the simulator binary)
-- Stellar CLI (for comparing results)
-- `make` (for running standard development tasks)
+| Tool | Minimum version | Purpose | Version pin source |
+|------|----------------|---------|--------------------|
+| Go | 1.26 | CLI build and tests | `go.mod` |
+| Rust | 1.86.0 | Simulator binary | `rust-toolchain.toml` |
+| Node.js | 20 | TypeScript build and tests | `package.json` `engines` |
+| Stellar CLI | latest stable | Comparing simulation results | — |
+| `make` | any GNU Make | Standard development tasks | — |
+
+Verify your installed versions before building:
+
+```bash
+go version          # must report go1.26 or later
+rustc --version     # must report 1.86.0 or later
+node --version      # must report v20 or later
+```
+
+The Rust toolchain is pinned in `rust-toolchain.toml`. Running any `cargo` command inside the
+`simulator/` directory will prompt `rustup` to install the exact pinned version (`1.86.0`) if it
+is not already present — no manual `rustup install` step is required.
+
+> **Windows note**: `make` is not installed by default on Windows. Install it via
+> [Chocolatey](https://chocolatey.org/) (`choco install make`) or
+> [Scoop](https://scoop.sh/) (`scoop install make`), or run the underlying
+> `go build` / `cargo build` commands directly (see [Building for a specific OS](#building-for-a-specific-os)).
+
+### Platform Support
+
+Glassbox is tested and supported on the following platforms:
+
+| Platform | Architectures | Status |
+|----------|---------------|--------|
+| Linux | amd64, arm64 | ✅ Fully supported |
+| macOS | amd64, arm64 (Apple Silicon) | ✅ Fully supported |
+| Windows | amd64 | ✅ Fully supported |
+
+Cross-compilation targets are available via Makefile:
+```bash
+make release-linux    # Linux amd64 + arm64
+make release-darwin   # macOS amd64 + arm64
+make release-windows  # Windows amd64
+```
 
 ### Getting Started
 
@@ -428,30 +895,78 @@ We are building this open-source to help the entire Stellar community. All contr
     cd glassbox
     ```
 
+    **Setting PATH and GLASSBOX variables**
+
+    After building, add the binary to your PATH so you can call `glassbox` from any directory.
+    Choose the block that matches your shell.
+
+    *Bash / zsh (Linux and macOS):*
+    ```bash
+    # Add the repo's bin/ directory to PATH for the current shell session
+    export PATH="$PWD/bin:$PATH"
+
+    # Persist across sessions — append to ~/.bashrc or ~/.zshrc
+    echo 'export PATH="$HOME/glassbox/bin:$PATH"' >> ~/.bashrc
+
+    # Optional: point Glassbox at a custom RPC endpoint for the session
+    export GLASSBOX_RPC_URL="https://soroban-testnet.stellar.org"
+    export GLASSBOX_NETWORK="testnet"
+    ```
+
+    *PowerShell (Windows):*
+    ```powershell
+    # Add the repo's bin\ directory to PATH for the current session
+    $env:PATH = "$PWD\bin;$env:PATH"
+
+    # Persist across sessions (writes to your PowerShell profile)
+    Add-Content $PROFILE "`n`$env:PATH = `"$HOME\glassbox\bin;`$env:PATH`""
+
+    # Optional: point Glassbox at a custom RPC endpoint for the session
+    $env:GLASSBOX_RPC_URL  = "https://soroban-testnet.stellar.org"
+    $env:GLASSBOX_NETWORK  = "testnet"
+    ```
+
+    All `GLASSBOX_*` environment variables listed in
+    [`docs/environment-variables.md`](docs/environment-variables.md) follow the same
+    `export VAR=value` / `$env:VAR = "value"` pattern. CLI flags always take precedence
+    over environment variables; environment variables take precedence over the config
+    file (`~/.Glassbox/config.toml`). See
+    [Configuration Precedence](docs/environment-variables.md#configuration-precedence)
+    for the full order.
+
 2.  Install dependencies:
     ```bash
     go mod download
     cd simulator && cargo fetch && cd ..
     ```
 
-3.  Build the Rust simulator:
+3.  Install the wasm32 target (required for Soroban contracts):
     ```bash
-    cd simulator
-    cargo build --release
-    cd ..
+    rustup target add wasm32-unknown-unknown
     ```
 
-4.  Run tests:
+4.  Build the Rust simulator:
+    ```bash
+    # Using Make (recommended)
+    make rust-build
+
+    # Or manually
+    cd simulator && cargo build --release && cd ..
+    ```
+
+    **Alternative**: Use `glassbox doctor --fix` to automatically build and install the simulator binary after building the Go CLI.
+
+5.  Run tests:
     ```bash
     go test ./...
-    cargo test --release -p glassbox-sim
+    make rust-test
     ```
 
 ## Development
 
 ### Code Quality & Linting
 
-This project enforces strict linting rules to maintain code quality. See [docs/STRICT_LINTING.md](docs/STRICT_LINTING.md) for details.
+This project enforces strict linting rules to maintain code quality.
 
 Quick commands:
 
@@ -473,6 +988,62 @@ The CI pipeline fails immediately on:
 - Unused variables, imports, or functions
 - Dead code
 - Any linting warnings
+
+### Pre-commit Hooks
+
+The repository ships a [`.pre-commit-config.yaml`](.pre-commit-config.yaml) that runs the same
+formatting and lint checks locally before a commit is created. The hook definitions are the
+source of truth; the commands below mirror them.
+
+1.  Install the `pre-commit` framework and register the git hook:
+
+    ```bash
+    pip install pre-commit
+    pre-commit install
+    ```
+
+    Expected output:
+
+    ```
+    pre-commit installed at .git/hooks/pre-commit
+    ```
+
+2.  Run every hook against the whole tree (useful before opening a PR or after changing the
+    config):
+
+    ```bash
+    pre-commit run --all-files
+    ```
+
+    Expected output when everything passes (exit code `0`):
+
+    ```
+    go fmt...............................................................Passed
+    go vet...............................................................Passed
+    golangci-lint........................................................Passed
+    cargo fmt............................................................Passed
+    cargo clippy.........................................................Passed
+    ```
+
+    A failing hook prints `Failed` for that hook, shows the diff or error, and exits non-zero
+    (`1`). Fix the reported issue and re-run; `pre-commit` re-stages files it rewrote
+    automatically.
+
+3.  Bypass the hooks when you intentionally need to commit without running them:
+
+    ```bash
+    # Skip every hook for a single commit
+    git commit --no-verify -m "wip: scratch commit"
+
+    # Skip only specific hooks by id (comma-separated)
+    SKIP=golangci-lint,cargo-clippy git commit -m "docs: fix typo"
+    ```
+
+    `--no-verify` and `SKIP` only affect the local commit; CI still runs the full lint suite, so
+    bypassed commits must pass `make lint-all-strict` before merge.
+
+Hook ids used with `SKIP` are the `id:` values in [`.pre-commit-config.yaml`](.pre-commit-config.yaml).
+Run `pre-commit run --all-files` after editing that file to confirm the hooks still pass.
 
 ### Telemetry and Privacy
 
@@ -618,6 +1189,75 @@ docs: Add comprehensive contribution guidelines
   go test -bench=. -benchmem ./...
   ```
 
+#### Focused test commands
+
+Use these narrower commands when iterating on a specific area. They run from the
+repository root on a clean checkout and require the Go toolchain version declared in
+`go.mod` (currently `go 1.26`). No Rust build is needed for any of them.
+
+```bash
+# Canonical JSON conformance (audit log hashing)
+go test ./internal/cmd -run TestCanonicalConformance -v
+
+# Plugin execution path
+go test ./internal/cmd -run TestRunPlugin -v
+
+# Decoder package (all tests)
+go test ./internal/decoder/...
+
+# Full Go test suite via Make
+make test
+
+# Verify README command references match the CLI surface
+./scripts/check-readme-commands.sh
+```
+
+Expected outcomes:
+
+| Command | Expected result |
+|---------|-----------------|
+| `go test ./internal/cmd -run TestCanonicalConformance -v` | `PASS` (`ok` for the package) |
+| `go test ./internal/cmd -run TestRunPlugin -v` | `PASS` (`ok` for the package) |
+| `go test ./internal/decoder/...` | `PASS` for every package under `internal/decoder` |
+| `make test` | Exits `0`; all Go packages pass |
+| `./scripts/check-readme-commands.sh` | Exits `0` with no unknown command references |
+
+**Documentation checks**
+
+Run these before opening a PR that touches `README.md` or any docs file:
+
+```bash
+# Validate docs: determinism, internal links, and flag cross-references
+make validate-docs
+
+# Run only the broken-link check
+make validate-docs-links
+
+# Run only the flag smoke-check (confirms CLI flags in docs exist on the binary)
+make validate-docs-flags
+```
+
+On Windows, invoke the underlying script directly if `make` is not available:
+
+```powershell
+bash scripts/validate-docs.sh          # full check (requires Git Bash or WSL)
+bash scripts/validate-docs.sh --links  # links only
+bash scripts/validate-docs.sh --flags  # flags only
+```
+
+| Check | What it verifies |
+|-------|-----------------|
+| `validate-docs` (full) | Deterministic output, no broken relative links, all documented flags present on the built binary |
+| `validate-docs-links` | Every `[text](path)` relative link in `docs/` resolves to an existing file |
+| `validate-docs-flags` | Every flag mentioned in docs exists in `glassbox --help` output |
+| `check-readme-commands.sh` | Every `glassbox <subcommand>` reference in `README.md` matches the live CLI surface |
+
+If `validate-docs-flags` requires the binary, build it first with `go build -o bin/glassbox ./cmd/glassbox` (or `go build -o bin\glassbox.exe .\cmd\glassbox` on Windows) before running the check.
+
+If a focused command fails, re-run it on an unmodified checkout to confirm whether the
+failure is pre-existing before attributing it to your change. Record any pre-existing
+failure separately rather than mixing it into an unrelated PR.
+
 ### Development Workflow
 
 1. **Create a branch**:
@@ -696,8 +1336,6 @@ To prevent regressions in artifact sizes, Glassbox tracks the compiled sizes of 
 
 ### Development Roadmap
 
-See [docs/proposal.md](docs/proposal.md) for the detailed proposal.
-
 1.  [x] **Phase 1**: Research RPC endpoints for fetching historical ledger keys.
 2.  [x] **Phase 2**: Build a basic "Replay Harness" that can execute a loaded WASM file.
 3.  [x] **Phase 3**: Connect the harness to live mainnet data.
@@ -717,9 +1355,48 @@ go tool pprof cpu.prof
 ```
 
 #### Building for a specific OS
+
+**Bash / zsh (Linux and macOS):**
+
 ```bash
+# Linux amd64
 GOOS=linux GOARCH=amd64 go build -o glassbox-linux-amd64 ./cmd/glassbox
+
+# Linux arm64
+GOOS=linux GOARCH=arm64 go build -o glassbox-linux-arm64 ./cmd/glassbox
+
+# macOS amd64
+GOOS=darwin GOARCH=amd64 go build -o glassbox-darwin-amd64 ./cmd/glassbox
+
+# macOS arm64 (Apple Silicon)
+GOOS=darwin GOARCH=arm64 go build -o glassbox-darwin-arm64 ./cmd/glassbox
+
+# Windows amd64 (cross-compile from Linux/macOS)
+GOOS=windows GOARCH=amd64 go build -o glassbox-windows-amd64.exe ./cmd/glassbox
 ```
+
+**PowerShell (Windows — native build):**
+
+On Windows, environment variables are set per-statement with `$env:` rather than as
+inline prefixes. `CGO_ENABLED=0` is recommended to avoid a C compiler dependency:
+
+```powershell
+# Native Windows amd64 build
+$env:GOOS = "windows"; $env:GOARCH = "amd64"; $env:CGO_ENABLED = "0"
+go build -o bin\glassbox.exe .\cmd\glassbox
+
+# Cross-compile for Linux from Windows (requires Go cross-compilation support)
+$env:GOOS = "linux"; $env:GOARCH = "amd64"; $env:CGO_ENABLED = "0"
+go build -o bin\glassbox-linux-amd64 .\cmd\glassbox
+
+# Reset to native defaults after cross-compiling
+Remove-Item Env:\GOOS, Env:\GOARCH
+```
+
+> `CGO_ENABLED=0` produces a fully static binary and removes the dependency on a C
+> toolchain (`gcc`/`cc`). This matches the flags used by the CI release pipeline
+> (`release-windows` Makefile target). If you intentionally need CGO, omit the flag
+> and ensure a compatible C compiler is on your PATH.
 
 #### Cleaning build artifacts
 ```bash

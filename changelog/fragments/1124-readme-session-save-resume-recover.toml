@@ -1,0 +1,37 @@
+# 1124: README — session save, resume, inspect, and recovery coverage
+
+category = "cli"
+pr = 1124
+summary = "Expand Session Management section in README.md with save, resume, inspect, and recovery examples"
+details = """
+The previous README Session Management block was a flat code snippet that listed
+commands without explaining the data model, the advisory lock protocol, or the
+recovery path after a crash. Users encountering `SESSION_WRITE_CONFLICT` or an
+orphaned `~/.Glassbox/active_session.json` had no README-level guidance.
+
+The section is replaced with structured subsections:
+
+- **Saving a session**: `session save` with `--name`, `--id`, `--pin-endpoint`,
+  and `--plan` (dry-run preview).
+- **Listing and inspecting sessions**: `session list` and `session lock:status`
+  with the advisory lock metadata it prints (PID, hostname, acquired-at, LIVE/STALE).
+- **Resuming a session**: `session resume <id-or-name>` and `--read-only` mode
+  (skips schema migrations; warns when schema is stale).
+- **Recovering an interrupted session**: explains the orphaned-checkpoint path
+  (`~/.Glassbox/active_session.json`), what `session recover` checks before
+  removing a stale lock, and when recovery is refused.
+- **Maintenance**: `session doctor`, `session migrate --dry-run` (with and without
+  `--id`), and `session delete`.
+- **Session encryption**: `GLASSBOX_SESSION_ENCRYPTION`, `GLASSBOX_SESSION_KEY_PASSPHRASE`,
+  and `GLASSBOX_SESSION_KEY_PROVIDER=env` usage pattern.
+
+Three new Documentation index entries added:
+  `docs/session-recovery-decision.md`, `docs/session-locking.md`,
+  `docs/session-doctor-examples.md`.
+
+No CLI flags, Go APIs, or schemas are changed.
+"""
+breaking = false
+migration_note = ""
+affects = ["cli-flags"]
+compatibility = "stable"

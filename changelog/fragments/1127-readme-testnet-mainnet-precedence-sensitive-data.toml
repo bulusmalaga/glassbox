@@ -1,0 +1,37 @@
+category = "cli"
+pr = 1127
+summary = "Improve README testnet/mainnet examples, config precedence callout, sensitive-data notice, and feature label accuracy"
+details = """
+Four targeted README.md improvements:
+
+1. Testnet and mainnet debug examples now show the public testnet RPC URL
+   (https://soroban-testnet.stellar.org) explicitly, state the mainnet
+   assumption (rpc_url must be configured), and include a cache cleanup
+   step (glassbox cache rpc --network testnet / cache clear --force) after
+   the expected output block.
+
+2. A sensitive-data notice is added under "Debugging a Transaction" and
+   under "Audit Bundle: Pack and Verify". Both notices state that traces,
+   sessions, and audit bundle payloads may contain transaction envelopes,
+   ledger state, and contract inputs; link to session share --redact strict
+   for export; and remind operators to keep private keys out of version
+   control.
+
+3. The Global flags table now includes an explicit one-line precedence
+   summary (CLI flag → env var → config file → built-in default) with a
+   link to docs/environment-variables.md#configuration-precedence and
+   docs/config-show.md. This duplicates the note already in the Getting
+   Started / PATH section so the information is discoverable from either
+   entry point.
+
+4. "Core Features (Planned):" is renamed "Core Features:" because all six
+   listed capabilities (transaction replay, local simulation, trace
+   decoding, source mapping, GitHub source links, error suggestions) are
+   implemented in the current codebase.
+
+No CLI flags, Go APIs, or schemas are changed.
+"""
+breaking = false
+migration_note = ""
+affects = ["cli-flags"]
+compatibility = "stable"

@@ -1,0 +1,37 @@
+# 1125: README — audit bundle sign, export, and verify coverage
+
+category = "cli"
+pr = 1125
+summary = "Add Audit Bundle: Pack and Verify section to README.md covering sign, pack, and verify workflows"
+details = """
+README.md documented `audit:sign` (software and HSM) but had no coverage of
+the full audit workflow: generating a key pair, packing a bundle, verifying a
+bundle, verifying a single log, or chain-linking multiple logs. Users consulting
+only the README could not complete an end-to-end audit trail.
+
+A new **Audit Bundle: Pack and Verify** section is added with five subsections:
+
+- **Generating a signing key pair**: `audit:keygen --output-dir` and `--key-name`,
+  with a note to keep the private key out of version control.
+- **Signing a payload**: `audit:sign` with `--payload`, `--payload-file`,
+  `--software-private-key`, and `--json` (schema-versioned envelope), showing
+  stdout redirection to a file.
+- **Packing a bundle**: `bundle:pack` with positional log arguments, `--output`,
+  and `--desc`; notes the `.auditbundle` extension is auto-appended.
+- **Verifying a bundle**: `bundle:verify` with `--json`, `--allowed-keys`,
+  `--require-all-signed`, and `--strict`; describes the three verification phases
+  (bundle integrity → signature validity → trust policy).
+- **Verifying a single signed log**: `audit:verify` with `--audit-log`,
+  `--public-key`, `--previous-signature-hash` (chain linking), and
+  `--policy-config`.
+
+Three new Documentation index entries added:
+  `docs/audit-verify-command.md`, `docs/audit-bundle-contents.md`,
+  `docs/audit-verify-policy.md`.
+
+No CLI flags, Go APIs, or schemas are changed.
+"""
+breaking = false
+migration_note = ""
+affects = ["cli-flags"]
+compatibility = "stable"

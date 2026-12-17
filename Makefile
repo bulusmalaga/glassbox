@@ -1,4 +1,5 @@
 .PHONY: build test lint lint-strict lint-unused test-unused validate-ci validate-interface clean
+.PHONY: test-plugin test-focused
 .PHONY: rust-lint rust-lint-strict rust-test rust-build lint-all-strict
 .PHONY: build test lint validate-errors clean bench bench-rpc bench-sim bench-replay bench-sourcemap bench-profile bench-perf-regression
 .PHONY: fmt fmt-go fmt-rust pre-commit
@@ -10,12 +11,15 @@
         mutation-test-subsystems mutation-test-ci-subsystems mutation-test-subsystem-report
 .PHONY: changelog-check changelog-generate changelog-dry-run
 .PHONY: validate-docs validate-docs-determinism validate-docs-links validate-docs-flags
-.PHONY: check-bindings-byte-stable
+.PHONY: check-bindings-byte-stable check-bindings-drift generate-schema
 
 # Build variables
 VERSION?=$(shell git describe --tags --always --dirty 2>/dev/null || echo "dev")
 COMMIT_SHA?=$(shell git rev-parse HEAD 2>/dev/null || echo "unknown")
-BUILD_DATE?=$(shell date -u +"%Y-%m-%dT%H:%M:%SZ" 2>/dev/null || echo "unknown")
+# BUILD_DATE is derived from SOURCE_DATE_EPOCH (the HEAD commit timestamp) so
+# that two builds from the same source produce an identical date string.
+# Using wall-clock time here would break binary reproducibility across machines.
+# SOURCE_DATE_EPOCH is set below; it must be defined first.
 DIST_DIR?=dist/release
 
 # ── Reproducible builds ────────────────────────────────────────────────────
@@ -30,6 +34,14 @@ DIST_DIR?=dist/release
 # Reference: https://reproducible-builds.org/docs/source-date-epoch/
 SOURCE_DATE_EPOCH?=$(shell git log -1 --format=%ct 2>/dev/null || echo "0")
 export SOURCE_DATE_EPOCH
+
+# BUILD_DATE is derived from SOURCE_DATE_EPOCH so that every build of the same
+# commit produces an identical date string regardless of when it is run.
+# date -u -d is GNU (Linux); date -u -r is BSD (macOS).
+BUILD_DATE?=$(shell \
+  date -u -d "@$(SOURCE_DATE_EPOCH)" +"%Y-%m-%dT%H:%M:%SZ" 2>/dev/null || \
+  date -u -r "$(SOURCE_DATE_EPOCH)"  +"%Y-%m-%dT%H:%M:%SZ" 2>/dev/null || \
+  echo "unknown")
 
 # Manifest signing variables — override on the command line or via environment.
 # GLASSBOX_MANIFEST_SIGNING_KEY must be set externally (never default here).
@@ -248,6 +260,38 @@ sbom-diff:
 test:
 	go test ./...
 
+# ──────────────────────────────────────────────
+# Focused test commands
+#
+# Narrow invocations for iterating on a single area without running the
+# full suite.  Each command is copy-pasteable from a clean checkout.
+#
+#   make test-plugin
+#     Runs the custom decoder plugin tests in ./internal/cmd.
+#     Expected: "--- PASS: TestRunPlugin" lines and "ok  .../internal/cmd".
+#
+#   make test-focused
+#     Prints the focused invocations below; run them directly as needed.
+#     Expected: exit 0 and the command list on stdout.
+#
+# Direct equivalents (same commands, no Make wrapper):
+#   go test ./internal/cmd -run TestRunPlugin -v
+#   go test ./internal/cmd -run TestCanonicalConformance -v
+#   go test ./internal/decoder/...
+# ──────────────────────────────────────────────
+
+# Run the custom decoder plugin tests only.
+# See examples/plugins/custom-decoder/README.md for the plugin build steps.
+test-plugin:
+	go test ./internal/cmd -run TestRunPlugin -v
+
+# Print focused test command examples for narrow iteration.
+test-focused:
+	@echo "Focused test commands (run from the repository root):"
+	@echo "  go test ./internal/cmd -run TestRunPlugin -v"
+	@echo "  go test ./internal/cmd -run TestCanonicalConformance -v"
+	@echo "  go test ./internal/decoder/..."
+
 # Run full linter suite
 lint:
 	golangci-lint run
@@ -268,6 +312,8 @@ test-unused:
 	./scripts/test-unused-detection.sh
 
 # Validate CI/CD configuration
+# Checks that required workflow files, go.mod, and linter config are present,
+# and warns when the Go version in go.mod is not reflected in ci-test.yml.
 validate-ci:
 	./scripts/validate-ci.sh
 # Validate error standardization
@@ -393,7 +439,13 @@ fmt: fmt-go fmt-rust
 # Pre-commit setup
 # ──────────────────────────────────────────────
 
-# Install pre-commit hooks
+# Install the git pre-commit hooks defined in .pre-commit-config.yaml.
+#
+# Run once per clone:  make pre-commit
+# The hooks then run automatically on `git commit`.  To run them manually
+# against every tracked file:  pre-commit run --all-files
+# To bypass the hooks for a single commit (use sparingly):
+#   git commit --no-verify
 pre-commit:
 	@echo "Setting up pre-commit hooks..."
 	@if command -v pre-commit >/dev/null 2>&1; then \
@@ -637,31 +689,31 @@ mutation-test-ci-subsystems: mutation-test-install
 # Print a per-subsystem summary table after running mutation-test-subsystems.
 mutation-test-subsystem-report:
 	@python3 - "$(MUTATION_REPORT_DIR)" "$(MUTATION_SUBSYSTEMS)" <<'PYEOF'
-import json, sys, os, collections
+	import json, sys, os, collections
 
-report_base  = sys.argv[1]
-subsystems   = sys.argv[2].split()
+	report_base  = sys.argv[1]
+	subsystems   = sys.argv[2].split()
 
-rows = []
-for sub in subsystems:
-    report_path = os.path.join(report_base, sub, "gremlins-report.json")
-    if not os.path.exists(report_path):
-        rows.append((sub, "-", "-", "-", "-", "NO REPORT"))
-        continue
-    with open(report_path) as f:
-        data = json.load(f)
-    total    = data.get("total_mutants", 0)
-    killed   = data.get("killed", 0)
-    survived = data.get("survived", 0)
-    score    = round(killed / total * 100, 1) if total else 0.0
-    status   = "PASS" if score >= 70 else "FAIL"
-    rows.append((sub, total, killed, survived, f"{score}%", status))
+	rows = []
+	for sub in subsystems:
+	    report_path = os.path.join(report_base, sub, "gremlins-report.json")
+	    if not os.path.exists(report_path):
+	        rows.append((sub, "-", "-", "-", "-", "NO REPORT"))
+	        continue
+	    with open(report_path) as f:
+	        data = json.load(f)
+	    total    = data.get("total_mutants", 0)
+	    killed   = data.get("killed", 0)
+	    survived = data.get("survived", 0)
+	    score    = round(killed / total * 100, 1) if total else 0.0
+	    status   = "PASS" if score >= 70 else "FAIL"
+	    rows.append((sub, total, killed, survived, f"{score}%", status))
 
-print(f"{'Subsystem':<16} {'Total':>6} {'Killed':>7} {'Survived':>9} {'Score':>7}  Status")
-print("-" * 60)
-for row in rows:
-    print(f"{row[0]:<16} {str(row[1]):>6} {str(row[2]):>7} {str(row[3]):>9} {str(row[4]):>7}  {row[5]}")
-PYEOF
+	print(f"{'Subsystem':<16} {'Total':>6} {'Killed':>7} {'Survived':>9} {'Score':>7}  Status")
+	print("-" * 60)
+	for row in rows:
+	    print(f"{row[0]:<16} {str(row[1]):>6} {str(row[2]):>7} {str(row[3]):>9} {str(row[4]):>7}  {row[5]}")
+	PYEOF
 
 # ──────────────────────────────────────────────
 # Dependency Compatibility testing
@@ -754,3 +806,16 @@ check-bindings-byte-stable: build
 		exit 1; \
 	fi
 	@echo "✓ Byte-stable bindings verification passed"
+
+# ──────────────────────────────────────────────
+# TypeScript schema bindings drift check & generation
+#
+# check-bindings-drift verifies that committed schema bindings under
+# src/bindings/ are byte-identical to freshly generated output from Go.
+# generate-schema regenerates the TypeScript artifacts.
+# ──────────────────────────────────────────────
+check-bindings-drift:
+	@bash scripts/check-bindings-drift.sh
+
+generate-schema:
+	@go run internal/bindings/cmd/generate_schema_main.go --output src/bindings
